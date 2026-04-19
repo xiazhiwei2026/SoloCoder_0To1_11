@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext
+from tkinter import filedialog, messagebox, scrolledtext, Toplevel
 from PIL import Image, ImageTk
 import json
 import os
@@ -144,70 +144,167 @@ class ImageEditor:
             self.entry_url.delete(0, tk.END)
             self.entry_url.insert(0, url)
         
+        debug_window = Toplevel(self.root)
+        debug_window.title("提取过程 - 调试信息")
+        debug_window.geometry("800x600")
+        
+        debug_text = scrolledtext.ScrolledText(debug_window, wrap=tk.WORD)
+        debug_text.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        
+        def debug_log(msg):
+            debug_text.insert(tk.END, msg + "\n")
+            debug_text.see(tk.END)
+            debug_window.update()
+        
         self.btn_extract_url.config(state=tk.DISABLED, text="提取中...")
         self.root.update()
         
         text_content = ""
         first_image_url = None
+        debug_log("=" * 60)
+        debug_log(f"开始提取网页: {url}")
+        debug_log("=" * 60)
         
         try:
+            debug_log("\n[步骤1] 发送网络请求...")
             headers = {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
                 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
             }
+            debug_log(f"  Headers: {headers}")
             
             response = requests.get(url, headers=headers, timeout=20)
+            debug_log(f"  状态码: {response.status_code}")
+            debug_log(f"  响应编码: {response.encoding}")
+            
             response.encoding = response.apparent_encoding
             html = response.text
+            debug_log(f"  HTML长度: {len(html)} 字符")
             
             if len(html) < 100:
+                debug_log("  [警告] HTML内容太短，可能被反爬！")
+                debug_log(f"  内容: {html[:200]}")
                 messagebox.showwarning("警告", "网页内容太短，可能被网站反爬策略拦截")
                 return
             
+            debug_log("\n[步骤2] 解析HTML...")
             soup = BeautifulSoup(html, 'lxml')
+            debug_log("  HTML解析成功")
             
-            for tag in soup(['script', 'style', 'noscript', 'nav', 'footer', 'aside']):
-                tag.decompose()
+            debug_log("\n[步骤3] 检查 soup.body 是否存在...")
+            if soup.body:
+                debug_log("  soup.body 存在")
+                body_text_before = soup.body.get_text()
+                debug_log(f"  清理前 body 文本长度: {len(body_text_before)}")
+                if len(body_text_before) > 0:
+                    debug_log(f"  清理前前200字符:\n{body_text_before[:200]}")
+            else:
+                debug_log("  [错误] soup.body 不存在！")
             
+            debug_log("\n[步骤4] 清理无用标签 (script, style, noscript, nav, footer, aside)...")
+            removed_tags = []
+            for tag_name in ['script', 'style', 'noscript', 'nav', 'footer', 'aside']:
+                tags = soup.find_all(tag_name)
+                if tags:
+                    removed_tags.append(f"{tag_name}: {len(tags)}个")
+                for tag in tags:
+                    tag.decompose()
+            if removed_tags:
+                debug_log(f"  已删除: {', '.join(removed_tags)}")
+            else:
+                debug_log("  没有找到需要删除的标签")
+            
+            debug_log("\n[步骤5] 检查清理后的 body 文本...")
+            if soup.body:
+                body_text_after = soup.body.get_text()
+                debug_log(f"  清理后 body 文本长度: {len(body_text_after)}")
+                if len(body_text_after) > 0:
+                    debug_log(f"  清理后前500字符:\n{body_text_after[:500]}")
+                else:
+                    debug_log("  [警告] 清理后 body 文本为空！")
+            
+            debug_log("\n[步骤6] 提取正文文本...")
             text_content = self._extract_clean_text(soup)
+            debug_log(f"  提取的文本长度: {len(text_content)}")
+            if len(text_content) > 0:
+                debug_log(f"  提取的前500字符:\n{text_content[:500]}")
+            else:
+                debug_log("  [警告] 未能提取到任何文本！")
+            
+            debug_log("\n[步骤7] 查找图片...")
+            all_imgs = soup.find_all('img')
+            debug_log(f"  找到 {len(all_imgs)} 个 img 标签")
+            
+            for i, img in enumerate(all_imgs[:10]):
+                debug_log(f"\n  图片 {i+1}:")
+                for attr in ['src', 'data-src', 'data-original', 'data-url']:
+                    val = img.get(attr)
+                    if val:
+                        debug_log(f"    {attr}: {str(val)[:100]}")
             
             first_image_url = self._extract_first_image(soup, url)
+            if first_image_url:
+                debug_log(f"\n  选择的图片URL: {first_image_url}")
+            else:
+                debug_log("\n  [警告] 没有找到有效的图片URL")
             
+            debug_log("\n[步骤8] 更新主界面...")
             self.txt_content.delete(1.0, tk.END)
             if text_content and len(text_content.strip()) > 0:
                 self.txt_content.insert(tk.END, text_content)
+                debug_log("  文本已更新到编辑区")
             else:
                 self.txt_content.insert(tk.END, "未能提取到有效正文内容")
+                debug_log("  显示默认提示文本")
             
             image_loaded = False
             if first_image_url:
+                debug_log(f"\n[步骤9] 加载图片: {first_image_url}")
                 image_loaded = self._load_image_from_url(first_image_url)
                 if image_loaded:
+                    debug_log("  图片加载成功")
                     self.current_image_path = first_image_url
                     display_url = first_image_url[:80] + "..." if len(first_image_url) > 80 else first_image_url
                     self.lbl_path.config(text=f"当前图像URL: {display_url}")
+                else:
+                    debug_log("  图片加载失败")
             
             if not image_loaded:
                 if first_image_url:
                     self.lbl_image.config(image="", text=f"无法加载图片:\n{first_image_url[:50]}...")
+                    debug_log("  显示图片加载失败提示")
                 else:
                     self.lbl_image.config(image="", text="该网页无可用图片")
+                    debug_log("  显示无图片提示")
                 self.current_image_path = first_image_url if first_image_url else ""
                 display_url = first_image_url[:50] if first_image_url else "无"
                 self.lbl_path.config(text=f"当前图像URL: {display_url}")
             
+            debug_log("\n" + "=" * 60)
+            debug_log("提取完成！")
+            debug_log("=" * 60)
+            debug_log(f"\n摘要:")
+            debug_log(f"  - 文本长度: {len(text_content)} 字符")
+            debug_log(f"  - 找到图片: {'是' if first_image_url else '否'}")
+            debug_log(f"  - 图片加载: {'成功' if image_loaded else '失败/无'}")
+            
             messagebox.showinfo("完成", 
                 f"网页图文提取完成！\n"
                 f"文本长度: {len(text_content)} 字符\n"
-                f"找到图片: {'是' if first_image_url else '否'}")
+                f"找到图片: {'是' if first_image_url else '否'}\n"
+                f"\n请查看调试窗口获取详细信息。")
             
         except requests.exceptions.RequestException as e:
-            messagebox.showerror("错误", f"网络请求失败: {str(e)}")
-        except Exception as e:
-            messagebox.showerror("错误", f"提取失败: {str(e)}")
+            debug_log(f"\n[网络错误] {str(e)}")
             import traceback
-            traceback.print_exc()
+            debug_log(traceback.format_exc())
+            messagebox.showerror("错误", f"网络请求失败: {str(e)}\n\n请查看调试窗口获取详细信息。")
+        except Exception as e:
+            debug_log(f"\n[错误] {str(e)}")
+            import traceback
+            debug_log(traceback.format_exc())
+            messagebox.showerror("错误", f"提取失败: {str(e)}\n\n请查看调试窗口获取详细信息。")
         finally:
             self.btn_extract_url.config(state=tk.NORMAL, text="提取图文")
     
