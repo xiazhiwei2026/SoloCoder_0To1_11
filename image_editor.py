@@ -156,45 +156,37 @@ class ImageEditor:
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
                 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
             }
-            response = requests.get(url, headers=headers, timeout=15)
+            
+            response = requests.get(url, headers=headers, timeout=20)
             response.encoding = response.apparent_encoding
             html = response.text
             
-            if len(html) < 50:
-                messagebox.showwarning("警告", "网页内容太短，可能无法正确提取")
+            if len(html) < 100:
+                messagebox.showwarning("警告", "网页内容太短，可能被网站反爬策略拦截")
+                return
             
             soup = BeautifulSoup(html, 'lxml')
             
-            article = self._find_main_content(soup)
+            for tag in soup(['script', 'style', 'noscript', 'nav', 'footer', 'aside']):
+                tag.decompose()
             
-            if article:
-                text_content = self._extract_text_from_element(article)
-                first_image_url = self._extract_first_image(article, url)
+            text_content = self._extract_clean_text(soup)
             
-            if not text_content or len(text_content) < 20:
-                if soup.body:
-                    text_content = self._extract_text_from_element(soup.body)
-                else:
-                    text_content = self._extract_text_from_element(soup)
-            
-            if not first_image_url:
-                if soup.body:
-                    first_image_url = self._extract_first_image(soup.body, url)
-                if not first_image_url:
-                    first_image_url = self._extract_first_image(soup, url)
+            first_image_url = self._extract_first_image(soup, url)
             
             self.txt_content.delete(1.0, tk.END)
-            if text_content and len(text_content) > 0:
+            if text_content and len(text_content.strip()) > 0:
                 self.txt_content.insert(tk.END, text_content)
             else:
-                self.txt_content.insert(tk.END, "未能提取到正文内容")
+                self.txt_content.insert(tk.END, "未能提取到有效正文内容")
             
             image_loaded = False
             if first_image_url:
                 image_loaded = self._load_image_from_url(first_image_url)
                 if image_loaded:
                     self.current_image_path = first_image_url
-                    self.lbl_path.config(text=f"当前图像URL: {first_image_url[:80]}..." if len(first_image_url) > 80 else f"当前图像URL: {first_image_url}")
+                    display_url = first_image_url[:80] + "..." if len(first_image_url) > 80 else first_image_url
+                    self.lbl_path.config(text=f"当前图像URL: {display_url}")
             
             if not image_loaded:
                 if first_image_url:
@@ -202,9 +194,13 @@ class ImageEditor:
                 else:
                     self.lbl_image.config(image="", text="该网页无可用图片")
                 self.current_image_path = first_image_url if first_image_url else ""
-                self.lbl_path.config(text=f"当前图像URL: {first_image_url[:50] if first_image_url else '无'}")
+                display_url = first_image_url[:50] if first_image_url else "无"
+                self.lbl_path.config(text=f"当前图像URL: {display_url}")
             
-            messagebox.showinfo("完成", f"网页图文提取完成！\n文本长度: {len(text_content)} 字符\n找到图片: {'是' if first_image_url else '否'}")
+            messagebox.showinfo("完成", 
+                f"网页图文提取完成！\n"
+                f"文本长度: {len(text_content)} 字符\n"
+                f"找到图片: {'是' if first_image_url else '否'}")
             
         except requests.exceptions.RequestException as e:
             messagebox.showerror("错误", f"网络请求失败: {str(e)}")
@@ -215,63 +211,28 @@ class ImageEditor:
         finally:
             self.btn_extract_url.config(state=tk.NORMAL, text="提取图文")
     
-    def _find_main_content(self, soup):
-        selectors = [
-            'article',
-            '[class*="article"]',
-            '[class*="content"]',
-            '[class*="post"]',
-            '[class*="entry"]',
-            '[id*="article"]',
-            '[id*="content"]',
-            '[id*="post"]',
-            'main',
-            '[role="main"]',
-            'body'
-        ]
-        
-        candidates = []
-        
-        for selector in selectors:
-            elements = soup.select(selector)
-            for elem in elements:
-                if elem.name == 'script' or elem.name == 'style':
-                    continue
-                
-                text_length = len(elem.get_text(strip=True))
-                if text_length > 20:
-                    candidates.append((text_length, elem))
-        
-        if candidates:
-            candidates.sort(key=lambda x: x[0], reverse=True)
-            return candidates[0][1]
-        
-        return None
-    
-    def _extract_text_from_element(self, element):
-        if element is None:
+    def _extract_clean_text(self, soup):
+        if soup is None:
             return ""
         
-        element_copy = BeautifulSoup(str(element), 'lxml')
-        for tag in element_copy(['script', 'style', 'noscript']):
-            tag.decompose()
+        target = soup.body if soup.body else soup
         
-        for br in element_copy.find_all('br'):
+        for br in target.find_all('br'):
             br.replace_with('\n')
         
-        for p in element_copy.find_all('p'):
+        for p in target.find_all('p'):
             if p.get_text(strip=True):
                 p.append('\n\n')
         
-        for h in element_copy.find_all(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']):
+        for h in target.find_all(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']):
             if h.get_text(strip=True):
                 h.append('\n\n')
         
-        for li in element_copy.find_all('li'):
+        for li in target.find_all('li'):
             if li.get_text(strip=True):
                 li.append('\n')
         
-        text = element_copy.get_text()
+        text = target.get_text()
         
         lines = []
         for line in text.split('\n'):
@@ -284,11 +245,11 @@ class ImageEditor:
         
         return result.strip()
     
-    def _extract_first_image(self, element, base_url):
-        if element is None:
+    def _extract_first_image(self, soup, base_url):
+        if soup is None:
             return None
         
-        img_tags = element.find_all('img')
+        img_tags = soup.find_all('img')
         
         for img in img_tags:
             img_url = None
@@ -331,7 +292,7 @@ class ImageEditor:
         if parsed.scheme not in ['http', 'https']:
             return False
         
-        valid_extensions = ('.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg', '.ico')
+        valid_extensions = ('.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp')
         path_lower = parsed.path.lower()
         
         if any(path_lower.endswith(ext) for ext in valid_extensions):
@@ -359,7 +320,7 @@ class ImageEditor:
                 'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
             }
             
-            response = requests.get(img_url, headers=headers, timeout=15)
+            response = requests.get(img_url, headers=headers, timeout=20)
             response.raise_for_status()
             
             img_data = response.content
@@ -372,7 +333,10 @@ class ImageEditor:
             if img.mode in ('RGBA', 'P', 'LA'):
                 background = Image.new('RGB', img.size, (255, 255, 255))
                 if img.mode == 'RGBA':
-                    background.paste(img, mask=img.split()[3])
+                    if img.split()[3]:
+                        background.paste(img, mask=img.split()[3])
+                    else:
+                        img = img.convert('RGB')
                 elif img.mode == 'LA':
                     background.paste(img, mask=img.split()[1])
                 else:
