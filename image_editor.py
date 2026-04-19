@@ -4,6 +4,12 @@ from PIL import Image, ImageTk
 import json
 import os
 
+try:
+    from PIL.Image import Resampling
+    RESAMPLE_LANCZOS = Resampling.LANCZOS
+except ImportError:
+    RESAMPLE_LANCZOS = Image.LANCZOS
+
 
 class ImageEditor:
     def __init__(self, root):
@@ -96,7 +102,7 @@ class ImageEditor:
                 new_height = frame_height - 20
                 new_width = int(new_height * img_ratio)
             
-            img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
+            img = img.resize((new_width, new_height), RESAMPLE_LANCZOS)
             self.photo = ImageTk.PhotoImage(img)
             
             self.lbl_image.config(image=self.photo, text="")
