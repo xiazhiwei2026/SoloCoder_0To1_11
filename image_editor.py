@@ -159,127 +159,165 @@ class ImageEditor:
         self.btn_extract_url.config(state=tk.DISABLED, text="提取中...")
         self.root.update()
         
-        text_content = ""
-        first_image_url = None
-        debug_log("=" * 60)
-        debug_log(f"开始提取网页: {url}")
-        debug_log("=" * 60)
-        
         try:
-            debug_log("\n[步骤1] 发送网络请求...")
-            headers = {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-                'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
-            }
-            debug_log(f"  Headers: {headers}")
+            debug_log("=" * 60)
+            debug_log(f"开始提取网页: {url}")
+            debug_log("=" * 60)
             
-            response = requests.get(url, headers=headers, timeout=20)
-            debug_log(f"  状态码: {response.status_code}")
-            debug_log(f"  响应编码: {response.encoding}")
+            debug_log("\n[1] 发送网络请求...")
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+            }
+            
+            response = requests.get(url, headers=headers, timeout=30)
+            debug_log(f"    状态码: {response.status_code}")
+            
+            if response.status_code != 200:
+                debug_log(f"    [错误] 请求失败，状态码: {response.status_code}")
+                messagebox.showerror("错误", f"网络请求失败，状态码: {response.status_code}")
+                return
             
             response.encoding = response.apparent_encoding
             html = response.text
-            debug_log(f"  HTML长度: {len(html)} 字符")
+            debug_log(f"    HTML长度: {len(html)} 字符")
             
-            if len(html) < 100:
-                debug_log("  [警告] HTML内容太短，可能被反爬！")
-                debug_log(f"  内容: {html[:200]}")
-                messagebox.showwarning("警告", "网页内容太短，可能被网站反爬策略拦截")
-                return
+            if len(html) < 200:
+                debug_log(f"    [警告] HTML内容太短，可能被反爬！")
+                debug_log(f"    内容: {html[:500]}")
             
-            debug_log("\n[步骤2] 解析HTML...")
-            soup = BeautifulSoup(html, 'lxml')
-            debug_log("  HTML解析成功")
+            debug_log("\n[2] 解析HTML...")
+            soup = BeautifulSoup(html, 'html.parser')
+            debug_log("    HTML解析成功")
             
-            debug_log("\n[步骤3] 检查 soup.body 是否存在...")
-            if soup.body:
-                debug_log("  soup.body 存在")
-                body_text_before = soup.body.get_text()
-                debug_log(f"  清理前 body 文本长度: {len(body_text_before)}")
-                if len(body_text_before) > 0:
-                    debug_log(f"  清理前前200字符:\n{body_text_before[:200]}")
-            else:
-                debug_log("  [错误] soup.body 不存在！")
-            
-            debug_log("\n[步骤4] 清理无用标签 (script, style, noscript, nav, footer, aside)...")
-            removed_tags = []
-            for tag_name in ['script', 'style', 'noscript', 'nav', 'footer', 'aside']:
+            debug_log("\n[3] 删除无用标签 (script, style, noscript)...")
+            for tag_name in ['script', 'style', 'noscript']:
                 tags = soup.find_all(tag_name)
                 if tags:
-                    removed_tags.append(f"{tag_name}: {len(tags)}个")
+                    debug_log(f"    删除 {len(tags)} 个 {tag_name} 标签")
                 for tag in tags:
                     tag.decompose()
-            if removed_tags:
-                debug_log(f"  已删除: {', '.join(removed_tags)}")
-            else:
-                debug_log("  没有找到需要删除的标签")
             
-            debug_log("\n[步骤5] 检查清理后的 body 文本...")
+            debug_log("\n[4] 提取正文文本...")
+            text_content = ""
+            
             if soup.body:
-                body_text_after = soup.body.get_text()
-                debug_log(f"  清理后 body 文本长度: {len(body_text_after)}")
-                if len(body_text_after) > 0:
-                    debug_log(f"  清理后前500字符:\n{body_text_after[:500]}")
-                else:
-                    debug_log("  [警告] 清理后 body 文本为空！")
-            
-            debug_log("\n[步骤6] 提取正文文本...")
-            text_content = self._extract_clean_text(soup)
-            debug_log(f"  提取的文本长度: {len(text_content)}")
-            if len(text_content) > 0:
-                debug_log(f"  提取的前500字符:\n{text_content[:500]}")
+                debug_log("    使用 soup.body 提取文本")
+                raw_text = soup.body.get_text(separator='\n', strip=True)
             else:
-                debug_log("  [警告] 未能提取到任何文本！")
+                debug_log("    soup.body 不存在，使用整个 soup 提取")
+                raw_text = soup.get_text(separator='\n', strip=True)
             
-            debug_log("\n[步骤7] 查找图片...")
+            lines = []
+            for line in raw_text.split('\n'):
+                stripped = line.strip()
+                if stripped and len(stripped) > 1:
+                    lines.append(stripped)
+            
+            text_content = '\n\n'.join(lines)
+            debug_log(f"    提取的文本长度: {len(text_content)} 字符")
+            if len(text_content) > 0:
+                debug_log(f"    前800字符:\n{text_content[:800]}")
+            else:
+                debug_log("    [警告] 未能提取到任何文本！")
+            
+            debug_log("\n[5] 查找图片...")
+            first_image_url = None
             all_imgs = soup.find_all('img')
-            debug_log(f"  找到 {len(all_imgs)} 个 img 标签")
+            debug_log(f"    找到 {len(all_imgs)} 个 img 标签")
             
-            for i, img in enumerate(all_imgs[:10]):
-                debug_log(f"\n  图片 {i+1}:")
-                for attr in ['src', 'data-src', 'data-original', 'data-url']:
+            for i, img in enumerate(all_imgs[:15]):
+                debug_log(f"\n    图片 {i+1}:")
+                img_url = None
+                
+                for attr in ['data-src', 'data-original', 'data-url', 'src', 'data-lazy-src', 'data-srcset']:
                     val = img.get(attr)
                     if val:
-                        debug_log(f"    {attr}: {str(val)[:100]}")
+                        debug_log(f"      {attr}: {str(val)[:120]}")
+                        if not img_url and isinstance(val, str) and val.strip():
+                            img_url = val.strip()
+                
+                if img_url and not first_image_url:
+                    if img_url.startswith('//'):
+                        img_url = 'https:' + img_url
+                    elif img_url.startswith('/'):
+                        img_url = urljoin(url, img_url)
+                    elif not img_url.startswith(('http://', 'https://')):
+                        img_url = urljoin(url, img_url)
+                    
+                    parsed = urlparse(img_url)
+                    if parsed.scheme in ['http', 'https'] and parsed.netloc:
+                        path_lower = parsed.path.lower()
+                        if 'favicon' not in path_lower and 'logo' not in path_lower:
+                            first_image_url = img_url
+                            debug_log(f"\n    [选择] 使用此图片: {first_image_url}")
+                            break
             
-            first_image_url = self._extract_first_image(soup, url)
-            if first_image_url:
-                debug_log(f"\n  选择的图片URL: {first_image_url}")
-            else:
-                debug_log("\n  [警告] 没有找到有效的图片URL")
+            debug_log("\n[6] 更新主界面...")
             
-            debug_log("\n[步骤8] 更新主界面...")
+            debug_log("    清空文本编辑区...")
             self.txt_content.delete(1.0, tk.END)
+            
             if text_content and len(text_content.strip()) > 0:
+                debug_log("    插入提取的文本...")
                 self.txt_content.insert(tk.END, text_content)
-                debug_log("  文本已更新到编辑区")
+                debug_log(f"    文本已插入，编辑区内容长度: {len(self.txt_content.get(1.0, tk.END))}")
             else:
+                debug_log("    插入默认提示文本...")
                 self.txt_content.insert(tk.END, "未能提取到有效正文内容")
-                debug_log("  显示默认提示文本")
             
             image_loaded = False
             if first_image_url:
-                debug_log(f"\n[步骤9] 加载图片: {first_image_url}")
-                image_loaded = self._load_image_from_url(first_image_url)
+                debug_log(f"\n[7] 加载图片: {first_image_url}")
+                
+                try:
+                    img_headers = {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                        'Referer': '/'.join(first_image_url.split('/')[:3]),
+                        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
+                    }
+                    
+                    img_response = requests.get(first_image_url, headers=img_headers, timeout=20)
+                    debug_log(f"    图片响应状态码: {img_response.status_code}")
+                    
+                    img_data = img_response.content
+                    debug_log(f"    图片数据大小: {len(img_data)} 字节")
+                    
+                    if len(img_data) < 200:
+                        debug_log("    [错误] 图片数据太小")
+                    else:
+                        img = Image.open(io.BytesIO(img_data))
+                        debug_log(f"    图片格式: {img.format}, 尺寸: {img.size}")
+                        
+                        if img.mode in ('RGBA', 'P', 'LA'):
+                            img = img.convert('RGB')
+                        elif img.mode != 'RGB':
+                            img = img.convert('RGB')
+                        
+                        image_loaded = self._display_image(img)
+                        if image_loaded:
+                            debug_log("    图片显示成功")
+                        else:
+                            debug_log("    图片显示失败")
+                except Exception as e:
+                    debug_log(f"    [异常] 加载图片时出错: {e}")
+                    import traceback
+                    debug_log(traceback.format_exc())
+                
                 if image_loaded:
-                    debug_log("  图片加载成功")
                     self.current_image_path = first_image_url
                     display_url = first_image_url[:80] + "..." if len(first_image_url) > 80 else first_image_url
                     self.lbl_path.config(text=f"当前图像URL: {display_url}")
                 else:
-                    debug_log("  图片加载失败")
-            
-            if not image_loaded:
-                if first_image_url:
                     self.lbl_image.config(image="", text=f"无法加载图片:\n{first_image_url[:50]}...")
-                    debug_log("  显示图片加载失败提示")
-                else:
-                    self.lbl_image.config(image="", text="该网页无可用图片")
-                    debug_log("  显示无图片提示")
-                self.current_image_path = first_image_url if first_image_url else ""
-                display_url = first_image_url[:50] if first_image_url else "无"
-                self.lbl_path.config(text=f"当前图像URL: {display_url}")
+                    self.current_image_path = first_image_url
+                    self.lbl_path.config(text=f"当前图像URL: {first_image_url[:50]}")
+            else:
+                debug_log("    没有找到有效图片")
+                self.lbl_image.config(image="", text="该网页无可用图片")
+                self.current_image_path = ""
+                self.lbl_path.config(text="当前图像URL: 无")
             
             debug_log("\n" + "=" * 60)
             debug_log("提取完成！")
@@ -288,6 +326,10 @@ class ImageEditor:
             debug_log(f"  - 文本长度: {len(text_content)} 字符")
             debug_log(f"  - 找到图片: {'是' if first_image_url else '否'}")
             debug_log(f"  - 图片加载: {'成功' if image_loaded else '失败/无'}")
+            
+            debug_log(f"\n[验证] 主界面状态:")
+            debug_log(f"  - 编辑区内容长度: {len(self.txt_content.get(1.0, tk.END))}")
+            debug_log(f"  - 当前图像路径: {self.current_image_path}")
             
             messagebox.showinfo("完成", 
                 f"网页图文提取完成！\n"
