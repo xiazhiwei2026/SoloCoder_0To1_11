@@ -3,6 +3,11 @@ from tkinter import filedialog, messagebox, scrolledtext
 from PIL import Image, ImageTk
 import json
 import os
+import io
+import re
+from urllib.parse import urljoin, urlparse
+import requests
+from bs4 import BeautifulSoup
 
 try:
     from PIL.Image import Resampling
@@ -25,8 +30,19 @@ class ImageEditor:
         self._create_ui()
     
     def _create_ui(self):
+        url_frame = tk.Frame(self.root)
+        url_frame.pack(pady=10, padx=10, fill=tk.X)
+        
+        tk.Label(url_frame, text="网页URL:").pack(side=tk.LEFT)
+        
+        self.entry_url = tk.Entry(url_frame, width=60)
+        self.entry_url.pack(side=tk.LEFT, padx=5, fill=tk.X, expand=True)
+        
+        self.btn_extract_url = tk.Button(url_frame, text="提取图文", command=self.extract_from_url)
+        self.btn_extract_url.pack(side=tk.LEFT, padx=5)
+        
         button_frame = tk.Frame(self.root)
-        button_frame.pack(pady=10)
+        button_frame.pack(pady=5)
         
         self.btn_load_image = tk.Button(button_frame, text="载入图像", command=self.load_image)
         self.btn_load_image.pack(side=tk.LEFT, padx=5)
@@ -83,9 +99,13 @@ class ImageEditor:
             self._display_image(file_path)
             self.lbl_path.config(text=f"当前图像路径: {file_path}")
     
-    def _display_image(self, image_path):
+    def _display_image(self, image_source):
         try:
-            img = Image.open(image_path)
+            if isinstance(image_source, Image.Image):
+                img = image_source
+            else:
+                img = Image.open(image_source)
+            
             frame_width = self.image_frame.winfo_width()
             frame_height = self.image_frame.winfo_height()
             
@@ -107,9 +127,188 @@ class ImageEditor:
             
             self.lbl_image.config(image=self.photo, text="")
             self.lbl_image.place(relx=0.5, rely=0.5, anchor=tk.CENTER)
+            return True
         except Exception as e:
             self.lbl_image.config(image="", text=f"无法加载图像\n{e}")
             messagebox.showerror("错误", f"无法加载图像: {e}")
+            return False
+    
+    def extract_from_url(self):
+        url = self.entry_url.get().strip()
+        if not url:
+            messagebox.showwarning("警告", "请输入网页URL")
+            return
+        
+        if not url.startswith(('http://', 'https://')):
+            url = 'https://' + url
+            self.entry_url.delete(0, tk.END)
+            self.entry_url.insert(0, url)
+        
+        self.btn_extract_url.config(state=tk.DISABLED, text="提取中...")
+        self.root.update()
+        
+        try:
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+            }
+            response = requests.get(url, headers=headers, timeout=10)
+            response.encoding = response.apparent_encoding
+            html = response.text
+            
+            soup = BeautifulSoup(html, 'lxml')
+            
+            for tag in soup(['script', 'style', 'nav', 'footer', 'aside', 'header']):
+                tag.decompose()
+            
+            article = self._find_main_content(soup)
+            
+            if article:
+                text_content = self._extract_text_from_element(article)
+                first_image_url = self._extract_first_image(article, url)
+            else:
+                text_content = self._extract_text_from_element(soup.body) if soup.body else ""
+                first_image_url = self._extract_first_image(soup, url)
+            
+            self.txt_content.delete(1.0, tk.END)
+            if text_content:
+                self.txt_content.insert(tk.END, text_content)
+            else:
+                self.txt_content.insert(tk.END, "未能提取到正文内容")
+            
+            image_loaded = False
+            if first_image_url:
+                image_loaded = self._load_image_from_url(first_image_url)
+                if image_loaded:
+                    self.current_image_path = first_image_url
+                    self.lbl_path.config(text=f"当前图像URL: {first_image_url}")
+            
+            if not image_loaded:
+                self.lbl_image.config(image="", text="该网页无可用图片")
+                self.current_image_path = ""
+                self.lbl_path.config(text=f"当前图像URL: 无")
+            
+            messagebox.showinfo("完成", "网页图文提取完成！")
+            
+        except requests.exceptions.RequestException as e:
+            messagebox.showerror("错误", f"网络请求失败: {e}")
+        except Exception as e:
+            messagebox.showerror("错误", f"提取失败: {e}")
+        finally:
+            self.btn_extract_url.config(state=tk.NORMAL, text="提取图文")
+    
+    def _find_main_content(self, soup):
+        selectors = [
+            'article',
+            '[class*="article"]',
+            '[class*="content"]',
+            '[class*="post"]',
+            '[class*="entry"]',
+            '[id*="article"]',
+            '[id*="content"]',
+            '[id*="post"]',
+            'main',
+            '[role="main"]'
+        ]
+        
+        for selector in selectors:
+            elements = soup.select(selector)
+            for elem in elements:
+                text_length = len(elem.get_text(strip=True))
+                if text_length > 200:
+                    return elem
+        
+        return None
+    
+    def _extract_text_from_element(self, element):
+        if element is None:
+            return ""
+        
+        for br in element.find_all('br'):
+            br.replace_with('\n')
+        
+        for p in element.find_all('p'):
+            if p.get_text(strip=True):
+                p.append('\n\n')
+        
+        for h in element.find_all(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']):
+            if h.get_text(strip=True):
+                h.append('\n\n')
+        
+        text = element.get_text()
+        
+        lines = []
+        for line in text.split('\n'):
+            stripped = line.strip()
+            if stripped:
+                lines.append(stripped)
+        
+        result = '\n'.join(lines)
+        result = re.sub(r'\n{3,}', '\n\n', result)
+        
+        return result.strip()
+    
+    def _extract_first_image(self, element, base_url):
+        if element is None:
+            return None
+        
+        img_tags = element.find_all('img')
+        
+        for img in img_tags:
+            img_url = None
+            
+            for attr in ['data-src', 'data-original', 'src']:
+                if img.get(attr):
+                    img_url = img.get(attr)
+                    break
+            
+            if img_url:
+                if img_url.startswith('//'):
+                    img_url = 'https:' + img_url
+                elif not img_url.startswith(('http://', 'https://')):
+                    img_url = urljoin(base_url, img_url)
+                
+                if self._is_valid_image_url(img_url):
+                    return img_url
+        
+        return None
+    
+    def _is_valid_image_url(self, url):
+        if not url:
+            return False
+        
+        parsed = urlparse(url)
+        if not parsed.scheme or not parsed.netloc:
+            return False
+        
+        valid_extensions = ('.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp')
+        path_lower = parsed.path.lower()
+        
+        if any(path_lower.endswith(ext) for ext in valid_extensions):
+            return True
+        
+        return True
+    
+    def _load_image_from_url(self, img_url):
+        try:
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+                'Referer': '/'.join(img_url.split('/')[:3])
+            }
+            
+            response = requests.get(img_url, headers=headers, timeout=10, stream=True)
+            response.raise_for_status()
+            
+            img_data = response.content
+            img = Image.open(io.BytesIO(img_data))
+            
+            if img.mode in ('RGBA', 'P'):
+                img = img.convert('RGB')
+            
+            return self._display_image(img)
+            
+        except Exception as e:
+            print(f"加载图片失败: {e}")
+            return False
     
     def load_json(self):
         file_path = filedialog.askopenfilename(
